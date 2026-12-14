@@ -77,11 +77,25 @@ see `workers/DEPLOY.md`. Not deployed automatically by this repo.
 - Array-indexed JSON parameter paths (`items[2].url`) are flagged by
   matching but not yet mutated by confirmation — tracked in
   `matching/positions.py`.
-- OOB confirmation only detects HTTP(S) interactions, not DNS-only ones —
-  see `workers/oob_responder.js` for why.
-- `confirm/canary.py`'s image-render check assumes the sink reports success
-  via content-type; sinks that embed the result differently (e.g. a base64
-  data URI in a JSON wrapper) aren't covered yet.
+- `match`'s SSRF_PARAM_KEYWORDS list includes some keywords (e.g.
+  `address`) broad enough to also match pure object-ID parameters
+  (`addressId`) that aren't URL-fetch candidates at all — a real false
+  positive found running against a live target's recon inventory
+  2026-12-14, not yet narrowed.
+- `confirm/canary.py`'s image check now requires a baseline/control
+  response and only fires if the canary response differs from it — fixed
+  2026-12-14 after it false-positived on every hit of a static
+  tracking-pixel beacon endpoint (which always returns `image/gif`
+  regardless of input). It still can't catch a sink that embeds the
+  result differently (e.g. a base64 data URI in a JSON wrapper), and the
+  baseline comparison itself can still be fooled by a sink whose non-image
+  output happens to vary by chance between requests (timestamps, nonces)
+  — not yet hardened against that case.
+- `confirm/canary.py`'s redirect check now only inspects real 3xx hops
+  (`response.history`) — the earlier version also checked the final
+  response/request URL even with no redirect, which is always true for a
+  get/path-position injection and so always false-positived. Fixed
+  2026-12-14, same live-target run as the image-check bug above.
 
 ## License
 

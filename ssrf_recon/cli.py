@@ -6,7 +6,7 @@ from pathlib import Path
 
 import click
 
-from ssrf_recon.confirm.canary import run_canary_checks
+from ssrf_recon.confirm.canary import CONTROL_VALUE, run_canary_checks
 from ssrf_recon.confirm.httpworkbench import (
     build_raw_response,
     create_instance,
@@ -138,8 +138,12 @@ def confirm_cmd(input_path, mode, output_path):
 
         if "canary" in modes:
             try:
+                baseline = send_candidate(client, c, CONTROL_VALUE)
+            except Exception:
+                baseline = None
+            try:
                 resp = send_candidate(client, c, cfg.canary_url)
-                hits = run_canary_checks(resp, cfg)
+                hits = run_canary_checks(resp, cfg, baseline)
             except Exception:
                 hits = []
             for hit_type in hits:
