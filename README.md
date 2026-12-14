@@ -31,8 +31,29 @@ discover  →  match  →  confirm
   names across 8 injection positions: path, Host header, other headers,
   GET, POST-form, POST-JSON, GraphQL variables, multipart.
 - **confirm** — non-blind canary (text echo / redirect-follow /
-  image-render-success) and correlated blind OOB. Two independent OOB
-  backends:
+  image-render-success) and correlated blind OOB, now with a predefined
+  **payload library** (`confirm/payloads.py`) instead of one fixed value —
+  the gap found 2026-12-14 re-auditing the 8 originally-reviewed tools from
+  raw source instead of READMEs: this tool had full position coverage
+  (8 positions, more than any of the 8) but only ever injected ONE value
+  shape per candidate. Now:
+  - **value-form battery** — real name/value-shape matches and one-off
+    path/host_header candidates get 6 variant forms of the same OOB
+    hostname (bare, http/https scheme, explicit port, trailing dot,
+    userinfo prefix) against ONE shared instance, disambiguated by path.
+  - **chunking** — wordlist-bruteforce get/post_form/post_json/multipart/
+    header candidates (the large-volume set — 15k+ on a real target) are
+    batched `--chunk-size` at a time into one request per chunk instead of
+    one request per candidate (`confirm/chunking.py`), each keeping a
+    distinguishable path so a single poll attributes a hit to the exact
+    candidate — no shared-callback ambiguity, unlike the extended-ssrf-
+    search technique this improves on.
+  - **internal_probe** (opt-in) — static loopback/cloud-metadata battery
+    (`confirm/internal_probe.py`), explicitly lower-confidence since these
+    values aren't OOB-correlated; reported as `internal_probe_candidate`,
+    never as a confirmed finding.
+
+  Two independent OOB backends for the httpworkbench/oob modes above:
   - `httpworkbench` (recommended, default) — via
     [HTTP Workbench](https://httpworkbench.com)'s REST API. One instance
     per candidate, each with its own hostname and its own HTTP+DNS+SMTP log

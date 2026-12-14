@@ -261,3 +261,52 @@ def build_request(candidate: Candidate, payload: str) -> dict:
         headers = {k: v.replace("{{PAYLOAD}}", payload) for k, v in headers.items()}
 
     return {"method": candidate.method, "url": url, "headers": headers, "content": content}
+
+
+def build_chunked_request(candidates: list[Candidate], payloads: dict[str, str]) -> dict:
+    """Like build_request, but sets MULTIPLE candidates' params at once in
+    one request — all candidates must share (url, method, position); see
+    confirm/chunking.py for the grouping that guarantees this. `payloads`
+    maps candidate.id -> the value to inject for that one candidate (each
+    gets its own distinguishable value, typically a shared OOB hostname
+    with a per-candidate path)."""
+    if not candidates:
+        raise ValueError("build_chunked_request needs at least one candidate")
+
+    first = candidates[0]
+    url = first.url
+    method = first.method
+    position = first.position
+    headers = dict(first.headers)
+    content: str | None = None
+
+    if position == "get":
+        sep = "&" if "?" in url else "?"
+        url = url + sep + "&".join(f"{c.param_name}={payloads[c.id]}" for c in candidates)
+
+    elif position == "post_form":
+        content = "&".join(f"{c.param_name}={payloads[c.id]}" for c in candidates)
+        headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+
+    elif position == "post_json":
+        content = json.dumps({c.param_name: payloads[c.id] for c in candidates})
+        headers.setdefault("Content-Type", "application/json")
+
+    elif position == "multipart":
+        boundary = "SSRFRECONCHUNKBOUNDARY"
+        parts = [
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{c.param_name}"'
+            f"\r\n\r\n{payloads[c.id]}"
+            for c in candidates
+        ]
+        content = "\r\n".join(parts) + f"\r\n--{boundary}--"
+        headers.setdefault("Content-Type", f"multipart/form-data; boundary={boundary}")
+
+    elif position == "header":
+        for c in candidates:
+            headers[c.param_name] = payloads[c.id]
+
+    else:
+        raise ValueError(f"position {position!r} is not chunkable")
+
+    return {"method": method, "url": url, "headers": headers, "content": content}

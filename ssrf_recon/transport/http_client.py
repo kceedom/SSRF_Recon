@@ -10,7 +10,7 @@ import time
 import httpx
 
 from ssrf_recon.config import Config
-from ssrf_recon.matching.positions import build_request
+from ssrf_recon.matching.positions import build_chunked_request, build_request
 from ssrf_recon.output import Candidate
 
 
@@ -41,4 +41,9 @@ class RateLimiter:
 
 def send_candidate(client: httpx.Client, candidate: Candidate, payload: str) -> httpx.Response:
     kwargs = build_request(candidate, payload)
+    return client.request(follow_redirects=True, **kwargs)
+
+
+def send_chunk(client: httpx.Client, candidates: list[Candidate], payloads: dict[str, str]) -> httpx.Response:
+    kwargs = build_chunked_request(candidates, payloads)
     return client.request(follow_redirects=True, **kwargs)

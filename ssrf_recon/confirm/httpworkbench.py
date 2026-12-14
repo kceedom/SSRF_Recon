@@ -105,3 +105,88 @@ def logs_to_findings(logs: list[dict], candidate: dict) -> list[ConfirmedFinding
             evidence=f"{log.get('type')} hit at {log.get('timestamp')} from {log.get('address')}",
         ))
     return findings
+
+
+def path_to_label(raw_request: str) -> str | None:
+    """Pull the path out of a logged HTTP request's raw request-line, e.g.
+    'GET /v/http_scheme HTTP/1.1\\r\\n...' -> '/v/http_scheme'. Returns
+    None if the raw text isn't a GET/POST/etc request line (e.g. a dns
+    log's QNAME dump) or the path is just '/' (no label — the
+    bare_hostname form, or a chunk request whose request line we don't
+    expect to carry a /p/<id> marker)."""
+    first_line = raw_request.split("\r\n", 1)[0].split("\n", 1)[0]
+    parts = first_line.split()
+    if len(parts) < 2:
+        return None
+    path = parts[1]
+    if path in ("/", ""):
+        return None
+    return path
+
+
+def value_form_logs_to_findings(logs: list[dict], candidate: dict, forms: list[tuple[str, str]]) -> list[ConfirmedFinding]:
+    """Attribute each hit on a shared value-form-battery instance back to
+    the specific form (bare hostname, http scheme, trailing dot, ...)
+    that caused it, via the path each form's value carries (see
+    confirm/payloads.py:oob_value_forms). A dns-type hit with no
+    matching path can't be narrowed past "some form resolved the
+    hostname" — reported as such rather than guessed."""
+    label_by_path = {f"/v/{label}": label for label, _ in forms if "/v/" in _}
+    findings = []
+    for log in logs:
+        if log.get("type") == "http":
+            path = path_to_label(log.get("raw", ""))
+            label = label_by_path.get(path, "bare_hostname_or_unmatched")
+        else:
+            label = "dns_resolution_only"
+        findings.append(ConfirmedFinding(
+            candidate_id=candidate["id"],
+            url=candidate["url"],
+            method=candidate["method"],
+            position=candidate["position"],
+            param_name=candidate["param_name"],
+            confirmation_type=f"oob_{log.get('type', 'http')}_form_{label}",
+            evidence=f"value-form '{label}' hit at {log.get('timestamp')} from {log.get('address')}",
+        ))
+    return findings
+
+
+def chunk_logs_to_findings(logs: list[dict], chunk_candidates: list[dict]) -> list[ConfirmedFinding]:
+    """Attribute each http-type hit on a shared chunked instance back to
+    the one candidate whose /p/<candidate_id> path it carries. A dns-type
+    hit (or an http hit whose path doesn't match any candidate in the
+    chunk) can't be narrowed to one candidate — reported against the
+    whole chunk so nothing is silently dropped, with an explicit
+    'ambiguous' marker rather than a guess."""
+    by_id = {c["id"]: c for c in chunk_candidates}
+    findings = []
+    for log in logs:
+        path = path_to_label(log.get("raw", "")) if log.get("type") == "http" else None
+        matched_id = None
+        if path:
+            for cid in by_id:
+                if path == f"/p/{cid}":
+                    matched_id = cid
+                    break
+
+        if matched_id:
+            c = by_id[matched_id]
+            findings.append(ConfirmedFinding(
+                candidate_id=c["id"], url=c["url"], method=c["method"],
+                position=c["position"], param_name=c["param_name"],
+                confirmation_type=f"oob_{log.get('type')}_chunked",
+                evidence=f"{log.get('type')} hit at {log.get('timestamp')} from {log.get('address')}, path {path}",
+            ))
+        else:
+            for c in chunk_candidates:
+                findings.append(ConfirmedFinding(
+                    candidate_id=c["id"], url=c["url"], method=c["method"],
+                    position=c["position"], param_name=c["param_name"],
+                    confirmation_type=f"oob_{log.get('type', 'http')}_chunk_ambiguous",
+                    evidence=(
+                        f"{log.get('type')} hit at {log.get('timestamp')} from {log.get('address')} "
+                        f"on a shared chunk instance with no matching /p/<id> path — could be any of "
+                        f"{len(chunk_candidates)} candidates in this chunk, re-test individually to confirm"
+                    ),
+                ))
+    return findings
