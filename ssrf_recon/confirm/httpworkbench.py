@@ -27,12 +27,16 @@ for the exact request/response pairs):
 """
 from __future__ import annotations
 
+import time
+
 import httpx
 
 from ssrf_recon.config import Config
 from ssrf_recon.output import ConfirmedFinding
 
 INSTANCES_HOST_SUFFIX = "instances.httpworkbench.com"
+
+MAX_RETRIES = 5
 
 
 def _client(cfg: Config) -> httpx.Client:
@@ -42,6 +46,28 @@ def _client(cfg: Config) -> httpx.Client:
         headers={"Authorization": f"Bearer {cfg.httpworkbench_api_key}"},
         timeout=15,
     )
+
+
+def _request_with_backoff(client: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
+    """Found 2026-12-14: a live chunked run against a real target hit
+    429 Too Many Requests on httpworkbench's own API (create_instance +
+    poll_logs run once per chunk with no pacing of their own -- only the
+    target fire goes through confirm_cmd's RateLimiter). A chunked run is
+    thousands of API calls to httpworkbench; no client talks to any real
+    API at that volume without handling its rate limiting. Exponential
+    backoff, capped retries, honors Retry-After when the server sends one."""
+    delay = 1.0
+    for attempt in range(MAX_RETRIES):
+        resp = client.request(method, url, **kwargs)
+        if resp.status_code != 429:
+            resp.raise_for_status()
+            return resp
+        if attempt == MAX_RETRIES - 1:
+            resp.raise_for_status()
+        retry_after = resp.headers.get("retry-after")
+        time.sleep(float(retry_after) if retry_after else delay)
+        delay *= 2
+    raise RuntimeError("unreachable")  # loop always returns or raises
 
 
 def hostname_for(instance_id: str) -> str:
@@ -64,8 +90,7 @@ def build_raw_response(
 
 def create_instance(cfg: Config, raw_response: str) -> dict:
     with _client(cfg) as client:
-        resp = client.post("/api/instances", json={"raw": raw_response})
-        resp.raise_for_status()
+        resp = _request_with_backoff(client, "POST", "/api/instances", json={"raw": raw_response})
         return resp.json()
 
 
@@ -82,8 +107,7 @@ def poll_logs(
     if log_type:
         params["type"] = log_type
     with _client(cfg) as client:
-        resp = client.get(f"/api/instances/{instance_id}/logs", params=params)
-        resp.raise_for_status()
+        resp = _request_with_backoff(client, "GET", f"/api/instances/{instance_id}/logs", params=params)
         return resp.json().get("logs", [])
 
 
