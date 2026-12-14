@@ -1,2 +1,77 @@
 # SSRF_Recon
-Framework-agnostic SSRF discovery tool: crawler + sitemap/gau input, name+value-shape+bruteforce parameter matching across 6 injection positions, correlated OOB confirmation.
+
+A framework-agnostic SSRF discovery tool: SPA-aware crawling, nested/encoded
+parameter matching across multiple injection positions, and correlated OOB
+confirmation.
+
+Built after comparing 8 existing public SSRF-discovery/exploitation tools
+(SSRFmap, SSRFire, See-SURF, extended-ssrf-search, Lorsrf, SSRF-Sheriff,
+assetnote/surf, PayloadsAllTheThings' tool list) — each covers part of the
+pipeline well but assumes a specific shape of target (classic server-rendered
+HTML, REST-only query params, a single injection position). This combines
+the best mechanism from each stage rather than inheriting any one tool's
+narrow assumptions, and adds coverage (SPA/headless crawling, GraphQL
+variables, multipart, nested JSON, encoded values) that none of the eight
+had at all.
+
+## Pipeline
+
+```
+discover  →  match  →  confirm
+```
+
+- **discover** — SPA-aware: static HTML, JS-bundle regex scan, source-map
+  harvesting, embedded framework state (`__NEXT_DATA__` etc.), a headless
+  Playwright crawl for requests only ever built by a click handler, and
+  WebSocket URL discovery. Also accepts a Burp sitemap export or a flat URL
+  list (gau/waybackurls/manual).
+- **match** — name-based + value-shape heuristics against existing
+  parameters (recursing into nested JSON, decoding base64/URL-encoding
+  first), plus curated-wordlist brute-force injection of new parameter
+  names across 8 injection positions: path, Host header, other headers,
+  GET, POST-form, POST-JSON, GraphQL variables, multipart.
+- **confirm** — non-blind canary (text echo / redirect-follow /
+  image-render-success) and correlated blind OOB via a self-hosted
+  Cloudflare Worker responder (see `workers/`), so a hit self-identifies
+  without a shared-callback bisection step.
+
+## Install
+
+```
+pip install -e .
+playwright install chromium   # only needed for --crawl's headless step
+cp .env.example .env          # fill in OOB host/secret if using OOB confirmation
+```
+
+## Usage
+
+```
+ssrf-recon discover --crawl https://target.example/ -o urls.jsonl
+ssrf-recon match --in urls.jsonl -o candidates.jsonl
+ssrf-recon confirm --in candidates.jsonl --mode canary,oob -o confirmed.jsonl
+
+# or all three in one go
+ssrf-recon run --crawl https://target.example/ -o confirmed.jsonl
+```
+
+## OOB confirmation setup
+
+Correlated OOB confirmation needs the Cloudflare Worker in `workers/`
+deployed — see `workers/DEPLOY.md`. It is **not** deployed by this repo
+automatically; that's a manual step with its own instructions, since it
+touches live infrastructure.
+
+## Known limitations (stated, not hidden)
+
+- Array-indexed JSON parameter paths (`items[2].url`) are flagged by
+  matching but not yet mutated by confirmation — tracked in
+  `matching/positions.py`.
+- OOB confirmation only detects HTTP(S) interactions, not DNS-only ones —
+  see `workers/oob_responder.js` for why.
+- `confirm/canary.py`'s image-render check assumes the sink reports success
+  via content-type; sinks that embed the result differently (e.g. a base64
+  data URI in a JSON wrapper) aren't covered yet.
+
+## License
+
+MIT

@@ -1,0 +1,27 @@
+[project]
+name = "ssrf-recon"
+version = "0.1.0"
+description = "Framework-agnostic SSRF discovery tool: SPA-aware crawling, nested/encoded parameter matching across multiple injection positions, correlated OOB confirmation."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "httpx[http2]>=0.27",
+    "beautifulsoup4>=4.12",
+    "playwright>=1.44",
+    "click>=8.1",
+    "python-dotenv>=1.0",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+ssrf-recon = "ssrf_recon.cli:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ssrf_recon*"]
