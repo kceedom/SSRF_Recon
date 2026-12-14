@@ -117,6 +117,18 @@ see `workers/DEPLOY.md`. Not deployed automatically by this repo.
   response/request URL even with no redirect, which is always true for a
   get/path-position injection and so always false-positived. Fixed
   2026-12-14, same live-target run as the image-check bug above.
+- httpworkbench's Beta plan has a hard 300-instance cap (account-wide,
+  not per-run). A real target's chunkable-candidate set can easily exceed
+  this: the floor is the number of distinct (url, method, position)
+  groups (one instance minimum per group, however high --chunk-size is
+  set) plus however many "individual" (real-match + path/host_header)
+  candidates get the 6-form battery — 284 + 74 = 358 on a live run against
+  a real target 2026-12-14, over the cap regardless of chunk size. No
+  workaround implemented yet (splitting the run across multiple
+  clear-instances passes, or switching that run to the oob/Worker backend
+  which has no instance concept, both viable but not automated). The 429
+  backoff above is unrelated and does not help here — this is a 403 hard
+  quota, not a rate limit.
 
 ## License
 
