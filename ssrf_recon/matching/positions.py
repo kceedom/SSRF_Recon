@@ -32,6 +32,13 @@ HEADER_INJECTION_CANDIDATES = [
     "Referer", "X-Forwarded-Proto", "X-Forwarded-Server",
 ]
 
+# Added 2026-12-14: the wordlist bruteforce for post_form/post_json/multipart
+# only ever tried POST -- a page that accepts the same body shape via PUT or
+# PATCH (a REST update endpoint, say) was never guessed with those verbs.
+# DELETE deliberately excluded by request -- rarely carries a body-encoded
+# fetch-URL field, not worth tripling volume again for it.
+BODY_METHODS = ["POST", "PUT", "PATCH"]
+
 
 def _new_id() -> str:
     return uuid.uuid4().hex[:12]
@@ -106,26 +113,29 @@ def inject_wordlist(disc: DiscoveredURL, wordlist: list[str], positions: list[st
                 param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
             ))
         if "post_form" in positions:
-            candidates.append(Candidate(
-                id=_new_id(), url=disc.url, method="POST", position="post_form",
-                param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
-                body_template=f"{name}={{{{PAYLOAD}}}}",
-            ))
+            for method in BODY_METHODS:
+                candidates.append(Candidate(
+                    id=_new_id(), url=disc.url, method=method, position="post_form",
+                    param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
+                    body_template=f"{name}={{{{PAYLOAD}}}}",
+                ))
         if "post_json" in positions:
-            candidates.append(Candidate(
-                id=_new_id(), url=disc.url, method="POST", position="post_json",
-                param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
-                body_template=json.dumps({name: "{{PAYLOAD}}"}),
-            ))
+            for method in BODY_METHODS:
+                candidates.append(Candidate(
+                    id=_new_id(), url=disc.url, method=method, position="post_json",
+                    param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
+                    body_template=json.dumps({name: "{{PAYLOAD}}"}),
+                ))
         if "multipart" in positions:
-            candidates.append(Candidate(
-                id=_new_id(), url=disc.url, method="POST", position="multipart",
-                param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
-                body_template=(
-                    f'--SSRFRECONBOUNDARY\r\nContent-Disposition: form-data; name="{name}"'
-                    f"\r\n\r\n{{{{PAYLOAD}}}}\r\n--SSRFRECONBOUNDARY--"
-                ),
-            ))
+            for method in BODY_METHODS:
+                candidates.append(Candidate(
+                    id=_new_id(), url=disc.url, method=method, position="multipart",
+                    param_name=name, original_value=None, match_reasons=["wordlist_bruteforce"],
+                    body_template=(
+                        f'--SSRFRECONBOUNDARY\r\nContent-Disposition: form-data; name="{name}"'
+                        f"\r\n\r\n{{{{PAYLOAD}}}}\r\n--SSRFRECONBOUNDARY--"
+                    ),
+                ))
 
     if "path" in positions:
         candidates.append(Candidate(

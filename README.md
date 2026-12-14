@@ -29,7 +29,15 @@ discover  →  match  →  confirm
   parameters (recursing into nested JSON, decoding base64/URL-encoding
   first), plus curated-wordlist brute-force injection of new parameter
   names across 8 injection positions: path, Host header, other headers,
-  GET, POST-form, POST-JSON, GraphQL variables, multipart.
+  GET, POST-form, POST-JSON, GraphQL variables, multipart. The three
+  body-carrying positions (post_form/post_json/multipart) are each
+  additionally guessed with PUT and PATCH as well as POST (added
+  2026-12-14 — a REST update endpoint accepting the same body shape only
+  via PUT/PATCH was never guessed before this; DELETE deliberately
+  excluded, rarely carries a body-encoded fetch-URL field). A real
+  existing request discovered via crawling (not the wordlist guess) is
+  always tested with its true method, whatever that is — this only
+  affects the three guessed verbs for new parameter names.
 - **confirm** — non-blind canary (text echo / redirect-follow /
   image-render-success) and correlated blind OOB, now with a predefined
   **payload library** (`confirm/payloads.py`) instead of one fixed value —
