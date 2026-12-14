@@ -39,6 +39,34 @@ def build_oob_url(cfg: Config, correlation_id: str, content_type_hint: str | Non
     return f"https://{cfg.oob_host}/c/{correlation_id}{suffix}"
 
 
+def value_form_urls(cfg: Config) -> list[tuple[str, str, str]]:
+    """(label, correlation_id, url) triples -- one fresh correlation_id
+    per form, added 2026-12-14 as the Worker/Collaborator-style backend's
+    equivalent of confirm/payloads.py:oob_value_forms (built for
+    httpworkbench's per-instance model). Deliberately excludes a
+    bare_hostname form: this backend only ever sees a completed HTTP(S)
+    request (see module docstring's KNOWN LIMITATION), so a value that's
+    never put through an HTTP client at all -- just resolved as a raw
+    hostname -- produces nothing here no matter what. That form needs
+    httpworkbench or Collaborator/interactsh's own DNS server instead."""
+    forms = []
+    for label in ("http_scheme", "https_scheme", "explicit_port", "trailing_dot", "userinfo_prefix"):
+        cid = new_correlation_id()
+        base = build_oob_url(cfg, cid)  # https://{host}/c/{cid}
+        if label == "http_scheme":
+            url = base.replace("https://", "http://", 1)
+        elif label == "https_scheme":
+            url = base
+        elif label == "explicit_port":
+            url = base.replace(f"https://{cfg.oob_host}/", f"https://{cfg.oob_host}:443/", 1)
+        elif label == "trailing_dot":
+            url = base.replace(f"https://{cfg.oob_host}/", f"https://{cfg.oob_host}./", 1)
+        elif label == "userinfo_prefix":
+            url = base.replace("https://", "https://x@", 1)
+        forms.append((label, cid, url))
+    return forms
+
+
 def poll_hits(cfg: Config, since: str | None = None) -> list[dict]:
     cfg.require_oob()
     params = {"secret": cfg.oob_shared_secret}
@@ -52,18 +80,29 @@ def poll_hits(cfg: Config, since: str | None = None) -> list[dict]:
 def match_hits_to_candidates(
     hits: list[dict], candidate_by_correlation_id: dict[str, dict]
 ) -> list[ConfirmedFinding]:
+    """Entries may be a plain candidate dict (legacy — one correlation_id
+    per candidate), or {"candidate": {...}, "label": "..."} when the id
+    was issued as part of the value-form battery (value_form_urls) — the
+    label becomes part of confirmation_type so a hit is attributed to the
+    specific form that fired, not just "this candidate, somehow"."""
     findings: list[ConfirmedFinding] = []
     for hit in hits:
-        candidate = candidate_by_correlation_id.get(hit.get("correlation_id", ""))
-        if not candidate:
+        entry = candidate_by_correlation_id.get(hit.get("correlation_id", ""))
+        if not entry:
             continue  # hit for a correlation_id we didn't issue — ignore
+        candidate = entry.get("candidate", entry)
+        label = entry.get("label") if "candidate" in entry else None
+        conf_type = f"oob_http_form_{label}" if label else "oob_http"
+        evidence = f"hit at {hit.get('timestamp')} from {hit.get('client_ip')}"
+        if label:
+            evidence += f", form={label}"
         findings.append(ConfirmedFinding(
             candidate_id=candidate["id"],
             url=candidate["url"],
             method=candidate["method"],
             position=candidate["position"],
             param_name=candidate["param_name"],
-            confirmation_type="oob_http",
-            evidence=f"hit at {hit.get('timestamp')} from {hit.get('client_ip')}",
+            confirmation_type=conf_type,
+            evidence=evidence,
         ))
     return findings

@@ -13,7 +13,6 @@ from ssrf_recon.confirm.httpworkbench import (
     chunk_logs_to_findings,
     create_instance,
     hostname_for,
-    logs_to_findings,
     poll_logs,
     value_form_logs_to_findings,
 )
@@ -23,6 +22,7 @@ from ssrf_recon.confirm.oob import (
     match_hits_to_candidates,
     new_correlation_id,
     poll_hits,
+    value_form_urls,
 )
 from ssrf_recon.confirm.payloads import oob_value_forms
 from ssrf_recon.config import load_config
@@ -30,7 +30,15 @@ from ssrf_recon.discovery.burp_sitemap import parse_burp_sitemap
 from ssrf_recon.discovery.crawler import discover_spa, introspect_graphql
 from ssrf_recon.discovery.url_input import load_url_list
 from ssrf_recon.matching.positions import ALL_POSITIONS, build_candidates
-from ssrf_recon.output import Candidate, ConfirmedFinding, DiscoveredURL, read_jsonl, write_jsonl
+from ssrf_recon.output import (
+    Candidate,
+    ConfirmedFinding,
+    DiscoveredURL,
+    append_jsonl,
+    read_jsonl,
+    truncate_jsonl,
+    write_jsonl,
+)
 from ssrf_recon.transport.http_client import RateLimiter, build_client, send_candidate, send_chunk
 
 
@@ -149,22 +157,56 @@ def confirm_cmd(input_path, mode, chunk_size, output_path):
     loopback/cloud-metadata battery (confirm/internal_probe.py) against
     the same small "individual" candidate set — explicitly lower-confidence,
     response-differential only, reported as internal_probe_candidate, never
-    as a confirmed finding."""
+    as a confirmed finding.
+
+    Findings are appended to --output as soon as each one is confirmed,
+    not collected and written once at the end — a long chunked run (the
+    whole point of --chunk-size) can be thousands of requests, and a
+    write-once design loses everything already fired if anything kills
+    the run partway (found 2026-12-14: an httpworkbench instance-quota
+    wall did exactly this)."""
     cfg = load_config()
     modes = {m.strip() for m in mode.split(",")}
     candidates = [Candidate(**r) for r in read_jsonl(Path(input_path))]
+    out_path = Path(output_path)
+    truncate_jsonl(out_path)
 
     findings: list[ConfirmedFinding] = []
+
+    def emit(finding: ConfirmedFinding) -> None:
+        findings.append(finding)
+        append_jsonl(out_path, finding)
+
     client = build_client(cfg)
     limiter = RateLimiter(cfg.request_delay_ms)
-    correlation_map: dict[str, dict] = {}
 
     if "httpworkbench" in modes:
         cfg.require_httpworkbench()
+    if "oob" in modes:
+        cfg.require_oob()
 
-    chunk_groups = group_for_chunking(candidates) if "httpworkbench" in modes else {}
+    chunkable = "httpworkbench" in modes or "oob" in modes
+    chunk_groups = group_for_chunking(candidates) if chunkable else {}
     chunked_ids = {c.id for members in chunk_groups.values() for c in members}
     individual_candidates = [c for c in candidates if c.id not in chunked_ids]
+
+    # oob's correlation ids are all served by one shared Worker/KV store
+    # (no per-instance quota, unlike httpworkbench) -- polled fully after
+    # each fire and cross-referenced only against this run's own map, with
+    # emitted findings deduped so repeated polls of the same KV data don't
+    # double-report.
+    oob_map: dict[str, dict] = {}
+    oob_emitted: set[tuple[str, str]] = set()
+
+    def poll_and_emit_oob() -> None:
+        if not oob_map:
+            return
+        hits = poll_hits(cfg)
+        for finding in match_hits_to_candidates(hits, oob_map):
+            key = (finding.candidate_id, finding.confirmation_type)
+            if key not in oob_emitted:
+                oob_emitted.add(key)
+                emit(finding)
 
     for c in individual_candidates:
         limiter.wait()
@@ -180,7 +222,7 @@ def confirm_cmd(input_path, mode, chunk_size, output_path):
             except Exception:
                 hits = []
             for hit_type in hits:
-                findings.append(ConfirmedFinding(
+                emit(ConfirmedFinding(
                     candidate_id=c.id, url=c.url, method=c.method, position=c.position,
                     param_name=c.param_name, confirmation_type=hit_type,
                     evidence=f"canary fired, matched {hit_type}",
@@ -196,72 +238,74 @@ def confirm_cmd(input_path, mode, chunk_size, output_path):
                     send_candidate(client, c, value)
                 except Exception:
                     pass
-            correlation_map[f"hwb:{instance_id}"] = {
-                "kind": "forms", "instance_id": instance_id, "forms": forms,
-                "candidate": {"id": c.id, "url": c.url, "method": c.method,
-                              "position": c.position, "param_name": c.param_name},
-            }
+            candidate_dict = {"id": c.id, "url": c.url, "method": c.method,
+                               "position": c.position, "param_name": c.param_name}
+            logs = poll_logs(cfg, instance_id)
+            for finding in value_form_logs_to_findings(logs, candidate_dict, forms):
+                emit(finding)
 
         if "oob" in modes:
-            cfg.require_oob()
-            corr_id = new_correlation_id()
-            correlation_map[corr_id] = {
-                "kind": "legacy_oob",
-                "id": c.id, "url": c.url, "method": c.method,
-                "position": c.position, "param_name": c.param_name,
-            }
-            oob_url = build_oob_url(cfg, corr_id)
-            try:
-                send_candidate(client, c, oob_url)
-            except Exception:
-                pass
+            candidate_dict = {"id": c.id, "url": c.url, "method": c.method,
+                               "position": c.position, "param_name": c.param_name}
+            for label, corr_id, url in value_form_urls(cfg):
+                oob_map[corr_id] = {"candidate": candidate_dict, "label": label}
+                try:
+                    send_candidate(client, c, url)
+                except Exception:
+                    pass
+            poll_and_emit_oob()
 
         if "internal_probe" in modes:
-            findings += run_internal_probe(client, c)
+            for finding in run_internal_probe(client, c):
+                emit(finding)
 
-    chunk_fire_map: list[tuple[str, list[Candidate]]] = []
-    if "httpworkbench" in modes:
+    if chunk_groups:
+        backend = "httpworkbench" if "httpworkbench" in modes else "oob"
+        n_candidates = len(chunked_ids)
+        n_chunks = sum(len(chunk_list(m, chunk_size)) for m in chunk_groups.values())
+        click.echo(f"chunking {n_candidates} bruteforce candidates into {n_chunks} requests "
+                   f"(chunk size {chunk_size}, backend {backend})")
+
         for (_url, _method, _position), members in chunk_groups.items():
             for batch in chunk_list(members, chunk_size):
                 limiter.wait()
-                instance = create_instance(cfg, build_raw_response(body="ssrf-recon:chunk"))
-                instance_id = instance["id"]
-                host = hostname_for(instance_id)
-                payloads = {c.id: f"https://{host}/p/{c.id}" for c in batch}
-                try:
-                    send_chunk(client, batch, payloads)
-                except Exception:
-                    pass
-                chunk_fire_map.append((instance_id, batch))
 
-    client.close()
-
-    for key, entry in correlation_map.items():
-        if entry.get("kind") == "forms":
-            logs = poll_logs(cfg, entry["instance_id"])
-            findings += value_form_logs_to_findings(logs, entry["candidate"], entry["forms"])
-
-    if chunk_fire_map:
-        n_requests = len(chunk_fire_map)
-        n_candidates = sum(len(b) for _, b in chunk_fire_map)
-        click.echo(f"chunked {n_candidates} bruteforce candidates into {n_requests} requests (chunk size {chunk_size}); polling...")
-        for instance_id, batch in chunk_fire_map:
-            logs = poll_logs(cfg, instance_id)
-            if logs:
-                findings += chunk_logs_to_findings(logs, [
-                    {"id": c.id, "url": c.url, "method": c.method,
-                     "position": c.position, "param_name": c.param_name}
-                    for c in batch
-                ])
+                if backend == "httpworkbench":
+                    instance = create_instance(cfg, build_raw_response(body="ssrf-recon:chunk"))
+                    instance_id = instance["id"]
+                    host = hostname_for(instance_id)
+                    payloads = {c.id: f"https://{host}/p/{c.id}" for c in batch}
+                    try:
+                        send_chunk(client, batch, payloads)
+                    except Exception:
+                        pass
+                    logs = poll_logs(cfg, instance_id)
+                    if logs:
+                        batch_dicts = [{"id": c.id, "url": c.url, "method": c.method,
+                                         "position": c.position, "param_name": c.param_name}
+                                        for c in batch]
+                        for finding in chunk_logs_to_findings(logs, batch_dicts):
+                            emit(finding)
+                else:
+                    payloads = {}
+                    for c in batch:
+                        corr_id = new_correlation_id()
+                        payloads[c.id] = build_oob_url(cfg, corr_id)
+                        oob_map[corr_id] = {
+                            "candidate": {"id": c.id, "url": c.url, "method": c.method,
+                                          "position": c.position, "param_name": c.param_name},
+                            "label": None,
+                        }
+                    try:
+                        send_chunk(client, batch, payloads)
+                    except Exception:
+                        pass
+                    poll_and_emit_oob()
 
     if "oob" in modes:
-        legacy = {k: v for k, v in correlation_map.items() if v.get("kind") == "legacy_oob"}
-        if legacy:
-            click.echo(f"fired {len(legacy)} OOB payloads; polling {cfg.oob_host} for hits...")
-            hits = poll_hits(cfg)
-            findings += match_hits_to_candidates(hits, legacy)
+        poll_and_emit_oob()  # final catch-all poll for anything that landed late
 
-    write_jsonl(Path(output_path), findings)
+    client.close()
     click.echo(f"{len(findings)} confirmed findings -> {output_path}")
 
 

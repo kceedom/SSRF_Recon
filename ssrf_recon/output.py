@@ -56,6 +56,22 @@ def write_jsonl(path: Path, records: list[Any]) -> None:
             fh.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
 
 
+def truncate_jsonl(path: Path) -> None:
+    """Start (or restart) an incremental-write output file — see
+    append_jsonl. Separate from write_jsonl because a long confirm run
+    (chunked, thousands of requests) that crashes partway through should
+    not lose every finding fired before the crash, which write_jsonl's
+    write-once-at-the-end design did (found 2026-12-14 when an httpworkbench
+    quota wall killed a live run after ~74 instances with nothing on disk)."""
+    open(path, "w", encoding="utf-8").close()
+
+
+def append_jsonl(path: Path, record: Any) -> None:
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(asdict(record), ensure_ascii=False) + "\n")
+        fh.flush()
+
+
 def read_jsonl(path: Path) -> Iterator[dict]:
     with open(path, encoding="utf-8") as fh:
         for line in fh:
