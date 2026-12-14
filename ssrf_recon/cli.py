@@ -125,8 +125,16 @@ def match_cmd(input_path, positions_csv, wordlist, output_path):
               help="Comma-separated: canary,httpworkbench,oob,internal_probe")
 @click.option("--chunk-size", default=DEFAULT_CHUNK_SIZE, type=int,
               help="Wordlist-bruteforce candidates batched per shared httpworkbench instance (get/post_form/post_json/multipart/header only).")
+@click.option("--phase", type=click.Choice(["both", "individual", "chunks"]), default="both",
+              help="Run only the individual-candidate battery or only the chunked bruteforce "
+                   "pass. Added 2026-12-14: httpworkbench's Beta plan has a hard 300-instance "
+                   "account-wide cap, and a real target's (individual count + chunk-group count) "
+                   "can exceed it even at --chunk-size's largest useful setting (chunk-group count "
+                   "is a floor independent of chunk size). Run each phase in its own pass, "
+                   "clearing instances between them, to stay under the cap; merge the two output "
+                   "files afterward.")
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
-def confirm_cmd(input_path, mode, chunk_size, output_path):
+def confirm_cmd(input_path, mode, chunk_size, phase, output_path):
     """Stage 3: fire non-blind canaries and/or correlated OOB payloads,
     report confirmed findings.
 
@@ -208,6 +216,9 @@ def confirm_cmd(input_path, mode, chunk_size, output_path):
                 oob_emitted.add(key)
                 emit(finding)
 
+    if phase == "chunks":
+        individual_candidates = []
+
     for c in individual_candidates:
         limiter.wait()
 
@@ -259,7 +270,7 @@ def confirm_cmd(input_path, mode, chunk_size, output_path):
             for finding in run_internal_probe(client, c):
                 emit(finding)
 
-    if chunk_groups:
+    if chunk_groups and phase != "individual":
         backend = "httpworkbench" if "httpworkbench" in modes else "oob"
         n_candidates = len(chunked_ids)
         n_chunks = sum(len(chunk_list(m, chunk_size)) for m in chunk_groups.values())
