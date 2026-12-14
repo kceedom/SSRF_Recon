@@ -113,6 +113,21 @@ needed) under Settings → API Keys at <https://httpworkbench.com>, put it in
 Fallback (`oob`): needs the Cloudflare Worker in `workers/` deployed first —
 see `workers/DEPLOY.md`. Not deployed automatically by this repo.
 
+## Content-type matching for OOB responses (teknogeek/ssrf-sheriff's technique)
+
+`confirm/content_type_guess.py` guesses a response shape (JSON/XML/HTML/CSV,
+falling back to plain text) from a candidate's param name and URL, so a
+render/preview sink expecting e.g. JSON back doesn't silently discard a
+plain-text OOB hit. Added 2026-12-14. Image types (PNG/JPEG) are NOT
+implemented and are not a planned addition: verified live against
+httpworkbench's real API that its `raw` response field cannot carry binary
+bytes at all -- every byte above 127 (which real image formats are full of)
+gets silently re-encoded in transit and comes back corrupted. Confirmed
+with a real test instance: sent `89504e470d0a1a0aff007f80`, received
+`c289504e470d0a1a0ac3bf007fc280`. httpworkbench's own docs offer no
+base64/binary alternative to this field. This is a structural limit of
+that backend, not an unfinished feature.
+
 ## Known limitations (stated, not hidden)
 
 - Array-indexed JSON parameter paths (`items[2].url`) are flagged by

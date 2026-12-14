@@ -9,6 +9,7 @@ import click
 
 from ssrf_recon.confirm.canary import CONTROL_VALUE, run_canary_checks
 from ssrf_recon.confirm.chunking import DEFAULT_CHUNK_SIZE, chunk_list, group_for_chunking
+from ssrf_recon.confirm.content_type_guess import build_response_body, guess_content_type
 from ssrf_recon.confirm.httpworkbench import (
     build_raw_response,
     chunk_logs_to_findings,
@@ -287,7 +288,9 @@ def confirm_cmd(input_path, mode, chunk_size, phase, extra_payloads_path, output
                 ))
 
         if "httpworkbench" in modes:
-            instance = create_instance(cfg, build_raw_response(body=f"ssrf-recon:{c.id}"))
+            ct = guess_content_type(c.param_name, c.url)
+            body = build_response_body(ct, f"ssrf-recon:{c.id}")
+            instance = create_instance(cfg, build_raw_response(content_type=ct, body=body))
             instance_id = instance["id"]
             host = hostname_for(instance_id)
             forms = oob_value_forms(host)
@@ -329,7 +332,12 @@ def confirm_cmd(input_path, mode, chunk_size, phase, extra_payloads_path, output
                 limiter.wait()
 
                 if backend == "httpworkbench":
-                    instance = create_instance(cfg, build_raw_response(body="ssrf-recon:chunk"))
+                    # One instance serves the whole batch, so there's no
+                    # single param_name to guess from -- the shared URL
+                    # is the only signal available across all members.
+                    ct = guess_content_type("", _url)
+                    body = build_response_body(ct, "ssrf-recon:chunk")
+                    instance = create_instance(cfg, build_raw_response(content_type=ct, body=body))
                     instance_id = instance["id"]
                     host = hostname_for(instance_id)
                     payloads = {c.id: f"https://{host}/p/{c.id}" for c in batch}
