@@ -7,6 +7,13 @@ from pathlib import Path
 import click
 
 from ssrf_recon.confirm.canary import run_canary_checks
+from ssrf_recon.confirm.httpworkbench import (
+    build_raw_response,
+    create_instance,
+    hostname_for,
+    logs_to_findings,
+    poll_logs,
+)
 from ssrf_recon.confirm.oob import (
     build_oob_url,
     match_hits_to_candidates,
@@ -101,11 +108,18 @@ def match_cmd(input_path, positions_csv, wordlist, output_path):
 
 @main.command(name="confirm")
 @click.option("--in", "input_path", required=True, type=click.Path(exists=True))
-@click.option("--mode", default="canary,oob", help="Comma-separated: canary,oob")
+@click.option("--mode", default="canary,httpworkbench",
+              help="Comma-separated: canary,httpworkbench,oob")
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
 def confirm_cmd(input_path, mode, output_path):
     """Stage 3: fire non-blind canaries and/or correlated OOB payloads,
-    report confirmed findings."""
+    report confirmed findings.
+
+    httpworkbench (recommended) and oob are two independent OOB backends,
+    not meant to run together in the same pass — httpworkbench detects
+    HTTP+DNS+SMTP and needs no domain of our own (see confirm/httpworkbench.py);
+    oob is our own Cloudflare Worker, HTTP-only, requires deploying
+    workers/oob_responder.js first (see workers/DEPLOY.md)."""
     cfg = load_config()
     modes = {m.strip() for m in mode.split(",")}
     candidates = [Candidate(**r) for r in read_jsonl(Path(input_path))]
@@ -114,6 +128,10 @@ def confirm_cmd(input_path, mode, output_path):
     client = build_client(cfg)
     limiter = RateLimiter(cfg.request_delay_ms)
     correlation_map: dict[str, dict] = {}
+    httpworkbench_map: dict[str, dict] = {}  # instance_id -> candidate dict
+
+    if "httpworkbench" in modes:
+        cfg.require_httpworkbench()
 
     for c in candidates:
         limiter.wait()
@@ -131,6 +149,18 @@ def confirm_cmd(input_path, mode, output_path):
                     evidence=f"canary fired, matched {hit_type}",
                 ))
 
+        if "httpworkbench" in modes:
+            instance = create_instance(cfg, build_raw_response(body=f"ssrf-recon:{c.id}"))
+            instance_id = instance["id"]
+            httpworkbench_map[instance_id] = {
+                "id": c.id, "url": c.url, "method": c.method,
+                "position": c.position, "param_name": c.param_name,
+            }
+            try:
+                send_candidate(client, c, f"https://{hostname_for(instance_id)}/")
+            except Exception:
+                pass
+
         if "oob" in modes:
             cfg.require_oob()
             corr_id = new_correlation_id()
@@ -146,6 +176,12 @@ def confirm_cmd(input_path, mode, output_path):
 
     client.close()
 
+    if "httpworkbench" in modes and httpworkbench_map:
+        click.echo(f"fired {len(httpworkbench_map)} httpworkbench payloads; polling each instance...")
+        for instance_id, candidate in httpworkbench_map.items():
+            logs = poll_logs(cfg, instance_id)
+            findings += logs_to_findings(logs, candidate)
+
     if "oob" in modes and correlation_map:
         click.echo(f"fired {len(correlation_map)} OOB payloads; polling {cfg.oob_host} for hits...")
         hits = poll_hits(cfg)
@@ -158,7 +194,7 @@ def confirm_cmd(input_path, mode, output_path):
 @main.command(name="run")
 @click.option("--crawl", "crawl_url", required=True)
 @click.option("--positions", "positions_csv", default=",".join(ALL_POSITIONS))
-@click.option("--mode", default="canary,oob")
+@click.option("--mode", default="canary,httpworkbench")
 @click.option("--no-headless", is_flag=True)
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
 @click.pass_context

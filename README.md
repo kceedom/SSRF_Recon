@@ -31,9 +31,17 @@ discover  →  match  →  confirm
   names across 8 injection positions: path, Host header, other headers,
   GET, POST-form, POST-JSON, GraphQL variables, multipart.
 - **confirm** — non-blind canary (text echo / redirect-follow /
-  image-render-success) and correlated blind OOB via a self-hosted
-  Cloudflare Worker responder (see `workers/`), so a hit self-identifies
-  without a shared-callback bisection step.
+  image-render-success) and correlated blind OOB. Two independent OOB
+  backends:
+  - `httpworkbench` (recommended, default) — via
+    [HTTP Workbench](https://httpworkbench.com)'s REST API. One instance
+    per candidate, each with its own hostname and its own HTTP+DNS+SMTP log
+    stream — correlation is by construction, no shared-callback bisection,
+    and it detects DNS-only blind SSRF, which the Worker below cannot.
+    Needs no domain of our own.
+  - `oob` (fallback) — our own Cloudflare Worker (see `workers/`). HTTP-only,
+    requires deploying `workers/oob_responder.js` yourself
+    (`workers/DEPLOY.md`) — nothing auto-deploys.
 
 ## Install
 
@@ -56,10 +64,13 @@ ssrf-recon run --crawl https://target.example/ -o confirmed.jsonl
 
 ## OOB confirmation setup
 
-Correlated OOB confirmation needs the Cloudflare Worker in `workers/`
-deployed — see `workers/DEPLOY.md`. It is **not** deployed by this repo
-automatically; that's a manual step with its own instructions, since it
-touches live infrastructure.
+Default (`httpworkbench`): create a scoped API key (`instances:read`,
+`instances:write`, `logs:read` — no `instances:delete` or `logs:stream`
+needed) under Settings → API Keys at <https://httpworkbench.com>, put it in
+`.env` as `HTTPWORKBENCH_API_KEY`. Nothing else to deploy.
+
+Fallback (`oob`): needs the Cloudflare Worker in `workers/` deployed first —
+see `workers/DEPLOY.md`. Not deployed automatically by this repo.
 
 ## Known limitations (stated, not hidden)
 

@@ -34,11 +34,26 @@ class Config:
     )
     param_wordlist: Path = DEFAULT_PARAM_WORDLIST
 
+    httpworkbench_api_key: str = field(
+        default_factory=lambda: os.getenv("HTTPWORKBENCH_API_KEY", "")
+    )
+    httpworkbench_base_url: str = field(
+        default_factory=lambda: os.getenv("HTTPWORKBENCH_BASE_URL", "https://httpworkbench.com")
+    )
+
     def require_oob(self) -> None:
         if not self.oob_host or not self.oob_shared_secret:
             raise RuntimeError(
                 "SSRF_RECON_OOB_HOST and SSRF_RECON_OOB_SHARED_SECRET must be set "
                 "(copy .env.example to .env) before running OOB confirmation."
+            )
+
+    def require_httpworkbench(self) -> None:
+        if not self.httpworkbench_api_key:
+            raise RuntimeError(
+                "HTTPWORKBENCH_API_KEY not set in .env — create a scoped key "
+                "(instances:read, instances:write, logs:read) under "
+                "Settings -> API Keys at https://httpworkbench.com/settings"
             )
 
 
