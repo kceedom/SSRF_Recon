@@ -38,6 +38,22 @@ class Candidate:
 
 
 @dataclass
+class HostProbeResult:
+    """One host's result from recon/host_probe.py's connectivity-fingerprint
+    sweep (ssrf-recon probe-hosts) -- the generalized, target-agnostic
+    version of assetnote/surf's "external vs internal SSRF candidate" split,
+    added 2026-12-14. See host_probe.py's module docstring for the full
+    mechanism and what's different from surf's 3-years-stale approach."""
+
+    host: str
+    resolved_ips: list[str]
+    classification: str  # no_dns | private | public_unreachable | public_reachable
+    cdn_suspected: bool = False
+    cdn_signal: str | None = None
+    detail: str = ""
+
+
+@dataclass
 class ConfirmedFinding:
     candidate_id: str
     url: str

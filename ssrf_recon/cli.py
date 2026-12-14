@@ -2,6 +2,7 @@
 three in sequence."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import click
@@ -39,6 +40,7 @@ from ssrf_recon.output import (
     truncate_jsonl,
     write_jsonl,
 )
+from ssrf_recon.recon.host_probe import probe_hosts, results_to_payload_entries
 from ssrf_recon.transport.http_client import RateLimiter, build_client, send_candidate, send_chunk
 
 
@@ -119,6 +121,43 @@ def match_cmd(input_path, positions_csv, wordlist, output_path):
     click.echo(f"built {len(candidates)} candidates -> {output_path}")
 
 
+@main.command(name="probe-hosts")
+@click.option("--in", "hosts_path", required=True, type=click.Path(exists=True),
+              help="One hostname per line (# comments ignored) -- e.g. a subdomain-enum output.")
+@click.option("--ports", "ports_csv", default="443,80")
+@click.option("--timeout", default=3.0, type=float)
+@click.option("--concurrency", default=50, type=int)
+@click.option("-o", "--output", "output_path", required=True, type=click.Path())
+@click.option("--emit-payloads", "payloads_path", type=click.Path(),
+              help="Also write public_unreachable hosts as (label, value, headers) JSONL, "
+                   "ready for confirm's --extra-payloads.")
+def probe_hosts_cmd(hosts_path, ports_csv, timeout, concurrency, output_path, payloads_path):
+    """Generalized assetnote/surf technique (see recon/host_probe.py):
+    classify a hostname list into private / public_unreachable /
+    public_reachable, so public_unreachable addresses -- ones that look
+    like a normal public IP but refuse connections from here -- become
+    SSRF payload candidates BEFORE you even have a confirmed SSRF.
+    Target-agnostic: works on any hostname list, any target."""
+    ports = tuple(int(p.strip()) for p in ports_csv.split(",") if p.strip())
+    hosts = _load_wordlist(Path(hosts_path))
+
+    results = probe_hosts(hosts, ports=ports, timeout=timeout, concurrency=concurrency)
+    write_jsonl(Path(output_path), results)
+
+    by_class: dict[str, int] = {}
+    for r in results:
+        by_class[r.classification] = by_class.get(r.classification, 0) + 1
+    click.echo(f"probed {len(hosts)} hosts -> {output_path}: " +
+               ", ".join(f"{k}={v}" for k, v in sorted(by_class.items())))
+
+    if payloads_path:
+        entries = results_to_payload_entries(results)
+        with open(payloads_path, "w", encoding="utf-8") as fh:
+            for label, value, headers in entries:
+                fh.write(json.dumps({"label": label, "value": value, "headers": headers}) + "\n")
+        click.echo(f"{len(entries)} payload entries -> {payloads_path}")
+
+
 @main.command(name="confirm")
 @click.option("--in", "input_path", required=True, type=click.Path(exists=True))
 @click.option("--mode", default="canary,httpworkbench",
@@ -133,8 +172,11 @@ def match_cmd(input_path, positions_csv, wordlist, output_path):
                    "is a floor independent of chunk size). Run each phase in its own pass, "
                    "clearing instances between them, to stay under the cap; merge the two output "
                    "files afterward.")
+@click.option("--extra-payloads", "extra_payloads_path", type=click.Path(exists=True),
+              help="JSONL from probe-hosts --emit-payloads ({label, value, headers} per line) "
+                   "-- merged into internal_probe's battery alongside the static list.")
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
-def confirm_cmd(input_path, mode, chunk_size, phase, output_path):
+def confirm_cmd(input_path, mode, chunk_size, phase, extra_payloads_path, output_path):
     """Stage 3: fire non-blind canaries and/or correlated OOB payloads,
     report confirmed findings.
 
@@ -178,6 +220,11 @@ def confirm_cmd(input_path, mode, chunk_size, phase, output_path):
     candidates = [Candidate(**r) for r in read_jsonl(Path(input_path))]
     out_path = Path(output_path)
     truncate_jsonl(out_path)
+
+    extra_payloads: list[tuple[str, str, dict[str, str]]] = []
+    if extra_payloads_path:
+        for row in read_jsonl(Path(extra_payloads_path)):
+            extra_payloads.append((row["label"], row["value"], row.get("headers", {})))
 
     findings: list[ConfirmedFinding] = []
 
@@ -267,7 +314,7 @@ def confirm_cmd(input_path, mode, chunk_size, phase, output_path):
             poll_and_emit_oob()
 
         if "internal_probe" in modes:
-            for finding in run_internal_probe(client, c):
+            for finding in run_internal_probe(client, c, extra_payloads=extra_payloads):
                 emit(finding)
 
     if chunk_groups and phase != "individual":

@@ -27,14 +27,21 @@ from ssrf_recon.transport.http_client import send_candidate
 CONTROL_URL = "http://ssrf-recon-control-nonexistent-xyz123.invalid/"
 
 
-def run_internal_probe(client: httpx.Client, candidate) -> list[ConfirmedFinding]:
+def run_internal_probe(
+    client: httpx.Client, candidate,
+    extra_payloads: list[tuple[str, str, dict[str, str]]] | None = None,
+) -> list[ConfirmedFinding]:
+    """extra_payloads (added 2026-12-14): target-specific addresses from
+    recon/host_probe.py's probe-hosts command, same (label, value,
+    extra_headers) shape as INTERNAL_TARGET_PAYLOADS -- merged in rather
+    than replacing the static list, since both are worth trying."""
     try:
         control_resp = send_candidate(client, candidate, CONTROL_URL)
     except Exception:
         control_resp = None
 
     findings: list[ConfirmedFinding] = []
-    for label, value, extra_headers in INTERNAL_TARGET_PAYLOADS:
+    for label, value, extra_headers in INTERNAL_TARGET_PAYLOADS + (extra_payloads or []):
         try:
             resp = send_candidate(client, candidate, value, extra_headers=extra_headers or None)
         except Exception:
