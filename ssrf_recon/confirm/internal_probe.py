@@ -34,9 +34,9 @@ def run_internal_probe(client: httpx.Client, candidate) -> list[ConfirmedFinding
         control_resp = None
 
     findings: list[ConfirmedFinding] = []
-    for label, value in INTERNAL_TARGET_PAYLOADS:
+    for label, value, extra_headers in INTERNAL_TARGET_PAYLOADS:
         try:
-            resp = send_candidate(client, candidate, value)
+            resp = send_candidate(client, candidate, value, extra_headers=extra_headers or None)
         except Exception:
             continue
 
@@ -50,7 +50,9 @@ def run_internal_probe(client: httpx.Client, candidate) -> list[ConfirmedFinding
             position=candidate.position, param_name=candidate.param_name,
             confirmation_type="internal_probe_candidate",
             evidence=(
-                f"internal target '{label}' ({value}) -> status {resp.status_code}, "
+                f"internal target '{label}' ({value})"
+                + (f" [paired headers: {extra_headers}]" if extra_headers else "")
+                + f" -> status {resp.status_code}, "
                 f"{len(resp.content)} bytes; control -> status {control_status}, "
                 f"{control_len} bytes. NOT a confirmed finding — status differs from "
                 f"control, needs manual verification of actual reachability."

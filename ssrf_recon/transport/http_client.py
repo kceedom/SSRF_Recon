@@ -39,8 +39,13 @@ class RateLimiter:
         self._last = time.monotonic()
 
 
-def send_candidate(client: httpx.Client, candidate: Candidate, payload: str) -> httpx.Response:
+def send_candidate(
+    client: httpx.Client, candidate: Candidate, payload: str,
+    extra_headers: dict[str, str] | None = None,
+) -> httpx.Response:
     kwargs = build_request(candidate, payload)
+    if extra_headers:
+        kwargs["headers"] = {**kwargs["headers"], **extra_headers}
     return client.request(follow_redirects=True, **kwargs)
 
 

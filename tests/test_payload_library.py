@@ -30,8 +30,24 @@ def test_oob_value_forms_all_resolve_to_same_host():
 
 def test_internal_target_payloads_nonempty_and_labeled():
     assert len(INTERNAL_TARGET_PAYLOADS) >= 10
-    labels = [label for label, _ in INTERNAL_TARGET_PAYLOADS]
+    labels = [label for label, _, _ in INTERNAL_TARGET_PAYLOADS]
     assert len(labels) == len(set(labels))  # no duplicate labels
+
+
+def test_gcp_and_azure_metadata_use_correct_paths_and_headers():
+    by_label = {label: (value, headers) for label, value, headers in INTERNAL_TARGET_PAYLOADS}
+    gcp_value, gcp_headers = by_label["gcp_metadata"]
+    assert "/computeMetadata/v1/" in gcp_value
+    assert gcp_headers == {"Metadata-Flavor": "Google"}
+
+    azure_value, azure_headers = by_label["azure_metadata"]
+    assert "/metadata/instance" in azure_value
+    assert azure_headers == {"Metadata": "true"}
+
+    # AWS/Alibaba keep their own distinct path shape, no header needed
+    aws_value, aws_headers = by_label["aws_imds_v1"]
+    assert "/latest/meta-data/" in aws_value
+    assert aws_headers == {}
 
 
 def test_group_for_chunking_only_takes_bruteforce_chunkable_positions():

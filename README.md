@@ -59,7 +59,19 @@ discover  →  match  →  confirm
   - **internal_probe** (opt-in) — static loopback/cloud-metadata battery
     (`confirm/internal_probe.py`), explicitly lower-confidence since these
     values aren't OOB-correlated; reported as `internal_probe_candidate`,
-    never as a confirmed finding.
+    never as a confirmed finding. GCP and Azure's metadata entries get
+    their own correctly-pathed URLs (`/computeMetadata/v1/`,
+    `/metadata/instance`, not AWS's `/latest/meta-data/` reused across all
+    three as before 2026-12-14) and are paired with the header each
+    provider's real metadata service requires (`Metadata-Flavor: Google`,
+    `Metadata: true`) — sent on OUR probe request only, to catch the narrow
+    case where the target forwards some of our headers onto its own
+    outbound fetch. This does NOT bypass GCP/Azure's actual requirement or
+    AWS IMDSv2's two-step token handshake, neither achievable via a single
+    injected URL — see `hunt-ssrf/SKILL.md` for why no "detect the cloud,
+    pick the right payload" scheme (the approach See-SURF's AI-fingerprint
+    mode advertises) fixes that; the bottleneck is structural, not a
+    guessing problem.
 
   Two independent OOB backends for the httpworkbench/oob modes above:
   - `httpworkbench` (recommended, default) — via
