@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -259,9 +259,25 @@ def discover_spa(
     seen: set[tuple[str, str]] = set()
     deduped: list[DiscoveredURL] = []
     for u in all_urls:
-        key = (u.method, u.url)
+        key = (u.method.upper(), _normalize_url_for_dedup(u.url))
         if key not in seen:
             seen.add(key)
             deduped.append(u)
 
     return deduped
+
+
+def _normalize_url_for_dedup(url: str) -> str:
+    """Found 2026-12-14: the exact-match (method, url) dedup above missed
+    URLs that are the same request in every way that matters to a server
+    but differ in bytes -- a trailing slash, query params in a different
+    order, or a #fragment (never even sent to the server). Without this,
+    the same endpoint reached two different ways produces two candidates
+    tested twice with no benefit. Normalizes: drop fragment, lowercase
+    scheme+host (case-insensitive per RFC 3986, unlike path/query), sort
+    query params, strip one trailing slash from the path (but never from
+    a bare "/")."""
+    parts = urlparse(url)
+    path = parts.path.rstrip("/") or "/"
+    query = urlencode(sorted(parse_qsl(parts.query, keep_blank_values=True)))
+    return urlunparse((parts.scheme.lower(), parts.netloc.lower(), path, parts.params, query, ""))
