@@ -1,0 +1,64 @@
+# Curated header NAMES for the "header" injection position's wordlist
+# brute-force. Added 2026-12-15, replacing a 7-entry hardcoded Python list
+# (matching/positions.py's old HEADER_INJECTION_CANDIDATES) after a bookmark
+# review (teknogeek/ssrf-sheriff... no, this one is @0x0SojalSec's Burp
+# Intruder Pitchfork + Collaborator header-bruteforce technique) showed our
+# header-position coverage was far smaller than what a real header-name
+# discovery pass should try.
+#
+# This list is the union of two hand-vetted sources (not a blind dump of a
+# huge generic header wordlist, which is mostly non-SSRF-relevant noise —
+# see README's note on this file):
+#   - the original 7 curated names this tool shipped with
+#   - wordlists/../../.claude/wordlists/403_header_payloads.txt's 38 unique
+#     header names (built for 403-bypass fuzzing, same IP/proxy/rewrite
+#     header shape SSRF injection needs)
+#
+# For an exhaustive run beyond this curated list, pass any larger header-name
+# file via `match --header-wordlist <path>` — e.g. SecLists'
+# Miscellaneous/Web/http-request-headers/http-request-headers-fields-large.txt
+# (1172 names) or Discovery/Web-Content/BurpSuite-ParamMiner/lowercase-headers
+# (1102 names, the same list Burp's own Param Miner extension uses). Neither
+# is bundled here since they're mostly generic HTTP headers unrelated to
+# SSRF/proxy/redirect — real signal, but a lot of volume for a confirm-stage
+# OOB run. This file is the sane default; point --header-wordlist at one of
+# those for a deliberately wider sweep.
+Base-Url
+Client-IP
+Http-Url
+Proxy-Host
+Proxy-Url
+Real-Ip
+Redirect
+Referer
+Referrer
+Refferer
+Request-Uri
+Uri
+Url
+Via
+X-Client-IP
+X-Custom-IP-Authorization
+X-Forwarded
+X-Forwarded-By
+X-Forwarded-For
+X-Forwarded-For-Original
+X-Forwarded-Host
+X-Forwarded-Port
+X-Forwarded-Proto
+X-Forwarded-Scheme
+X-Forwarded-Server
+X-Forwarder-For
+X-Forward-For
+X-Host
+X-Http-Destinationurl
+X-Http-Host-Override
+X-Original-Remote-Addr
+X-Original-URL
+X-Originating-IP
+X-Proxy-Url
+X-Real-Ip
+X-Remote-Addr
+X-Remote-IP
+X-Rewrite-URL
+X-True-IP

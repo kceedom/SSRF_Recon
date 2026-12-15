@@ -95,13 +95,22 @@ def discover(crawl_url, sitemap_path, urls_path, no_headless, output_path):
 @click.option("--in", "input_path", required=True, type=click.Path(exists=True))
 @click.option("--positions", "positions_csv", default=",".join(ALL_POSITIONS))
 @click.option("--wordlist", type=click.Path(exists=True))
+@click.option("--header-wordlist", "header_wordlist_path", type=click.Path(exists=True),
+              help="One header NAME per line (# comments ignored) for the 'header' injection "
+                   "position's brute-force. Defaults to the bundled 39-name curated list "
+                   "(wordlists/header_names.txt). For an exhaustive run, point this at a larger "
+                   "file -- e.g. SecLists' http-request-headers-fields-large.txt (1172 names) or "
+                   "BurpSuite-ParamMiner/lowercase-headers (1102 names) -- confirmed through the "
+                   "same OOB chunking as every other wordlist-bruteforce position, so a huge list "
+                   "is still correlated per-candidate, not just thrown at the target blind.")
 @click.option("-o", "--output", "output_path", required=True, type=click.Path())
-def match_cmd(input_path, positions_csv, wordlist, output_path):
+def match_cmd(input_path, positions_csv, wordlist, header_wordlist_path, output_path):
     """Stage 2: name + value-shape matching, plus wordlist brute-force
     injection, across the requested injection positions."""
     cfg = load_config()
     wordlist_path = Path(wordlist) if wordlist else cfg.param_wordlist
     words = _load_wordlist(wordlist_path)
+    header_words = _load_wordlist(Path(header_wordlist_path) if header_wordlist_path else cfg.header_wordlist)
     positions = [p.strip() for p in positions_csv.split(",") if p.strip()]
 
     candidates: list[Candidate] = []
@@ -115,7 +124,7 @@ def match_cmd(input_path, positions_csv, wordlist, output_path):
             if disc.url not in schema_cache:
                 schema_cache[disc.url] = introspect_graphql(client, disc.url)
             graphql_schema = schema_cache[disc.url]
-        candidates += build_candidates(disc, words, positions, graphql_schema)
+        candidates += build_candidates(disc, words, positions, graphql_schema, header_words)
 
     client.close()
     write_jsonl(Path(output_path), candidates)

@@ -27,6 +27,12 @@ ALL_POSITIONS = [
     "graphql_var", "multipart",
 ]
 
+# Fallback only -- used when no header wordlist is supplied at all (e.g. a
+# direct unit-test call to inject_wordlist/build_candidates with no
+# header_wordlist argument). The real default list is 39 names, loaded from
+# wordlists/header_names.txt via config.DEFAULT_HEADER_WORDLIST -- see
+# cli.py's match_cmd. Kept small and hardcoded here (not deleted) so this
+# module has zero required file I/O of its own.
 HEADER_INJECTION_CANDIDATES = [
     "X-Forwarded-For", "X-Forwarded-Host", "X-Original-URL", "X-Rewrite-URL",
     "Referer", "X-Forwarded-Proto", "X-Forwarded-Server",
@@ -104,7 +110,12 @@ def match_existing_post_form(disc: DiscoveredURL) -> list[Candidate]:
     return candidates
 
 
-def inject_wordlist(disc: DiscoveredURL, wordlist: list[str], positions: list[str]) -> list[Candidate]:
+def inject_wordlist(
+    disc: DiscoveredURL,
+    wordlist: list[str],
+    positions: list[str],
+    header_wordlist: list[str] | None = None,
+) -> list[Candidate]:
     candidates: list[Candidate] = []
     for name in wordlist:
         if "get" in positions:
@@ -152,7 +163,7 @@ def inject_wordlist(disc: DiscoveredURL, wordlist: list[str], positions: list[st
         ))
 
     if "header" in positions:
-        for h in HEADER_INJECTION_CANDIDATES:
+        for h in (header_wordlist if header_wordlist is not None else HEADER_INJECTION_CANDIDATES):
             candidates.append(Candidate(
                 id=_new_id(), url=disc.url, method=disc.method, position="header",
                 param_name=h, original_value=None, match_reasons=["wordlist_bruteforce"],
@@ -199,6 +210,7 @@ def build_candidates(
     wordlist: list[str],
     positions: list[str] | None = None,
     graphql_schema: dict | None = None,
+    header_wordlist: list[str] | None = None,
 ) -> list[Candidate]:
     positions = positions or ALL_POSITIONS
     candidates: list[Candidate] = []
@@ -208,7 +220,7 @@ def build_candidates(
     candidates += match_existing_post_form(disc)
 
     bruteforce_positions = [p for p in positions if p != "graphql_var"]
-    candidates += inject_wordlist(disc, wordlist, bruteforce_positions)
+    candidates += inject_wordlist(disc, wordlist, bruteforce_positions, header_wordlist)
 
     if "graphql_var" in positions and "graphql" in disc.url.lower():
         candidates += match_graphql_variables(disc.url, graphql_schema, wordlist)

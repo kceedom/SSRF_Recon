@@ -37,7 +37,25 @@ discover  →  match  →  confirm
   excluded, rarely carries a body-encoded fetch-URL field). A real
   existing request discovered via crawling (not the wordlist guess) is
   always tested with its true method, whatever that is — this only
-  affects the three guessed verbs for new parameter names.
+  affects the three guessed verbs for new parameter names. The "other
+  headers" position's own wordlist (header NAMES, not values) is separately
+  loadable via `--header-wordlist` — defaults to the bundled 39-name
+  `wordlists/header_names.txt` (replacing a 7-name hardcoded list, added
+  2026-12-15 after a bookmarked Burp Intruder technique showed that gap:
+  @0x0SojalSec's Pitchfork header-name-bruteforce + Collaborator-numeric-
+  prefix-disambiguation trick). For an exhaustive sweep, point it at a much
+  larger file instead — e.g. SecLists'
+  `Miscellaneous/Web/http-request-headers/http-request-headers-fields-large.txt`
+  (1172 names) or `Discovery/Web-Content/BurpSuite-ParamMiner/lowercase-headers`
+  (1102 names, the same list Burp's own Param Miner extension uses) — neither
+  is bundled here since most entries are generic HTTP headers with no
+  SSRF/proxy/redirect relevance. Whatever size wordlist is used, each header
+  name still gets correlated per-candidate through the same OOB chunking as
+  every other wordlist-bruteforce position (`confirm/chunking.py`) — unlike
+  the bookmarked Burp technique, which needs a manually-paired numeric
+  Collaborator-subdomain prefix to tell candidates apart, this tool's chunking
+  already assigns each candidate its own distinguishable path, so a large
+  header wordlist doesn't need that extra manual disambiguation step.
 - **confirm** — non-blind canary (text echo / redirect-follow /
   image-render-success) and correlated blind OOB, now with a predefined
   **payload library** (`confirm/payloads.py`) instead of one fixed value —

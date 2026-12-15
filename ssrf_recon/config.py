@@ -11,6 +11,7 @@ load_dotenv()
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PARAM_WORDLIST = PACKAGE_ROOT / "wordlists" / "param_names.txt"
+DEFAULT_HEADER_WORDLIST = PACKAGE_ROOT / "wordlists" / "header_names.txt"
 
 
 @dataclass
@@ -33,6 +34,7 @@ class Config:
         default_factory=lambda: int(os.getenv("SSRF_RECON_REQUEST_DELAY_MS", "50"))
     )
     param_wordlist: Path = DEFAULT_PARAM_WORDLIST
+    header_wordlist: Path = DEFAULT_HEADER_WORDLIST
 
     httpworkbench_api_key: str = field(
         default_factory=lambda: os.getenv("HTTPWORKBENCH_API_KEY", "")
